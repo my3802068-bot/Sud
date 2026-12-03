@@ -4,13 +4,18 @@ import android.app.Activity
 import android.webkit.WebView
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
@@ -23,6 +28,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -39,9 +45,9 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.DeleteSweep
-import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -98,7 +104,7 @@ fun NushaLiteScreen(
   val statusClearedText = stringResource(R.string.status_data_cleared)
   val statusReloadingText = stringResource(R.string.status_reloading)
 
-  // Trigger the 1-second dynamic bottom welcome banner every time the user enters the app
+  // Trigger the dynamic bottom welcome banner every time the user enters the app
   DisposableEffect(lifecycleOwner) {
     val observer = LifecycleEventObserver { _, event ->
       if (event == Lifecycle.Event.ON_START) {
@@ -153,7 +159,7 @@ fun NushaLiteScreen(
         },
       )
 
-      // Main Facebook WebView Container + Floating 1-Second Dynamic Bottom Welcome Banner
+      // Main Facebook WebView Container + Floating Stylish Dynamic Bottom Welcome Card
       Box(
         modifier = Modifier.weight(1f).fillMaxWidth(),
       ) {
@@ -207,16 +213,27 @@ fun NushaLiteScreen(
           }
         }
 
-        // Dynamic 1-Second Bottom Welcome, Device/Account & Developer Banner
+        // Stylish Staggered Dynamic Bottom Welcome, Device/Account & Developer Card
         androidx.compose.animation.AnimatedVisibility(
           visible = uiState.isWelcomeBannerVisible,
-          enter = slideInVertically(animationSpec = tween(220)) { it } + fadeIn(tween(180)),
-          exit = slideOutVertically(animationSpec = tween(240)) { it } + fadeOut(tween(180)),
+          enter =
+            slideInVertically(
+              animationSpec =
+                spring(
+                  dampingRatio = 0.78f,
+                  stiffness = Spring.StiffnessMediumLow,
+                ),
+            ) { it } + fadeIn(tween(220)) + scaleIn(initialScale = 0.94f, animationSpec = tween(220)),
+          exit =
+            slideOutVertically(animationSpec = tween(280)) { it } +
+              fadeOut(animationSpec = tween(220)),
           modifier =
             Modifier.align(Alignment.BottomCenter)
               .padding(horizontal = 14.dp, vertical = 14.dp),
         ) {
-          DynamicWelcomeBottomBanner(uiState = uiState)
+          key(uiState.welcomeSessionTick) {
+            DynamicWelcomeBottomBanner(uiState = uiState)
+          }
         }
       }
     }
@@ -359,9 +376,31 @@ private fun DynamicWelcomeBottomBanner(
   modifier: Modifier = Modifier,
 ) {
   val surfaceColor = MaterialTheme.colorScheme.surface
-  val primaryGlow = MaterialTheme.colorScheme.secondary.copy(alpha = 0.18f)
+  val primaryBlue = MaterialTheme.colorScheme.primary
+  val secondaryBlue = MaterialTheme.colorScheme.secondary
+  val outlineColor = MaterialTheme.colorScheme.outline
 
   val greetingText = resolveDynamicGreeting(uiState.hourOfDay, uiState.activeIdentityText)
+
+  // Staggered entrance visibility for internal rows + smooth countdown progress bar
+  var showIdentityRow by remember { mutableStateOf(false) }
+  var showDeveloperRow by remember { mutableStateOf(false) }
+  var startCountdown by remember { mutableStateOf(false) }
+
+  LaunchedEffect(Unit) {
+    startCountdown = true
+    delay(80)
+    showIdentityRow = true
+    delay(90)
+    showDeveloperRow = true
+  }
+
+  val countdownFraction by
+    animateFloatAsState(
+      targetValue = if (startCountdown) 0f else 1f,
+      animationSpec = tween(durationMillis = 1750, easing = LinearEasing),
+      label = "welcome_countdown",
+    )
 
   val infiniteTransition = rememberInfiniteTransition(label = "welcome_pulse")
   val pulseAlpha by
@@ -370,7 +409,7 @@ private fun DynamicWelcomeBottomBanner(
       targetValue = 1f,
       animationSpec =
         infiniteRepeatable(
-          animation = tween(durationMillis = 550),
+          animation = tween(durationMillis = 520),
           repeatMode = RepeatMode.Reverse,
         ),
       label = "welcome_pulse_alpha",
@@ -387,135 +426,231 @@ private fun DynamicWelcomeBottomBanner(
 
   Card(
     modifier = modifier.fillMaxWidth().widthIn(max = 520.dp).testTag("welcome_bottom_banner"),
-    shape = RoundedCornerShape(18.dp),
-    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-    elevation = CardDefaults.cardElevation(defaultElevation = 10.dp),
-    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+    shape = RoundedCornerShape(22.dp),
+    border =
+      BorderStroke(
+        width = 1.2.dp,
+        brush =
+          Brush.linearGradient(
+            colors =
+              listOf(
+                primaryBlue.copy(alpha = 0.75f),
+                outlineColor,
+                secondaryBlue.copy(alpha = 0.55f),
+              ),
+          ),
+      ),
+    elevation = CardDefaults.cardElevation(defaultElevation = 14.dp),
+    colors = CardDefaults.cardColors(containerColor = surfaceColor),
   ) {
-    Column(
-      modifier =
-        Modifier
-          .fillMaxWidth()
-          .drawBehind {
-            drawRect(color = surfaceColor)
-            drawCircle(
-              brush =
-                Brush.radialGradient(
-                  colors = listOf(primaryGlow, surfaceColor.copy(alpha = 0f)),
-                  center = Offset(size.width * 0.15f, 0f),
-                  radius = size.width * 0.7f,
-                ),
+    Column(modifier = Modifier.fillMaxWidth()) {
+      Column(
+        modifier =
+          Modifier
+            .fillMaxWidth()
+            .drawBehind {
+              drawRect(color = surfaceColor)
+              drawCircle(
+                brush =
+                  Brush.radialGradient(
+                    colors =
+                      listOf(
+                        secondaryBlue.copy(alpha = 0.24f),
+                        surfaceColor.copy(alpha = 0f),
+                      ),
+                    center = Offset(size.width * 0.14f, size.height * 0.12f),
+                    radius = size.width * 0.78f,
+                  ),
+              )
+              drawCircle(
+                brush =
+                  Brush.radialGradient(
+                    colors =
+                      listOf(
+                        primaryBlue.copy(alpha = 0.12f),
+                        surfaceColor.copy(alpha = 0f),
+                      ),
+                    center = Offset(size.width * 0.9f, size.height * 0.85f),
+                    radius = size.width * 0.5f,
+                  ),
+              )
+            }
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+      ) {
+        // 1. Header Row: Mini Black Facebook Icon + Dynamic Greeting
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          modifier = Modifier.fillMaxWidth(),
+        ) {
+          Box(
+            modifier =
+              Modifier
+                .size(36.dp)
+                .clip(RoundedCornerShape(11.dp))
+                .background(MaterialTheme.colorScheme.background)
+                .border(1.dp, primaryBlue.copy(alpha = 0.5f), RoundedCornerShape(11.dp)),
+            contentAlignment = Alignment.Center,
+          ) {
+            Text(
+              text = "f",
+              style = MaterialTheme.typography.titleMedium,
+              fontWeight = FontWeight.Black,
+              color = MaterialTheme.colorScheme.onSurface,
             )
           }
-          .padding(horizontal = 16.dp, vertical = 14.dp),
-      verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-      // 1. Dynamic Welcome Greeting
-      Row(
-        verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier.fillMaxWidth(),
+
+          Spacer(modifier = Modifier.width(10.dp))
+
+          Column(modifier = Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+              Box(
+                modifier =
+                  Modifier
+                    .size(8.dp)
+                    .alpha(pulseAlpha)
+                    .clip(CircleShape)
+                    .background(
+                      if (uiState.isLoggedIn) {
+                        MaterialTheme.colorScheme.tertiary
+                      } else {
+                        primaryBlue
+                      },
+                    ),
+              )
+              Spacer(modifier = Modifier.width(6.dp))
+              Text(
+                text = greetingText,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+              )
+            }
+          }
+        }
+
+        // 2. Staggered Identity Pill: Logged-in Name OR Mobile Device Name
+        AnimatedVisibility(
+          visible = showIdentityRow,
+          enter = fadeIn(tween(180)) + slideInVertically(tween(180)) { it / 2 },
+        ) {
+          Row(
+            modifier =
+              Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.86f))
+                .border(
+                  width = 1.dp,
+                  color =
+                    if (isShowingAccount) {
+                      primaryBlue.copy(alpha = 0.55f)
+                    } else {
+                      outlineColor
+                    },
+                  shape = RoundedCornerShape(12.dp),
+                )
+                .padding(horizontal = 12.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Icon(
+              imageVector =
+                if (isShowingAccount) {
+                  Icons.Rounded.VerifiedUser
+                } else {
+                  Icons.Rounded.PhoneAndroid
+                },
+              contentDescription =
+                stringResource(
+                  if (isShowingAccount) R.string.cd_user_identity else R.string.cd_device_identity,
+                ),
+              tint =
+                if (isShowingAccount) {
+                  primaryBlue
+                } else {
+                  MaterialTheme.colorScheme.onSurfaceVariant
+                },
+              modifier = Modifier.size(18.dp),
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+              text = identityLabel,
+              style = MaterialTheme.typography.bodyMedium,
+              fontWeight = FontWeight.SemiBold,
+              color = MaterialTheme.colorScheme.onSurface,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+              modifier = Modifier.testTag("identity_text"),
+            )
+          }
+        }
+
+        // 3. Staggered Developer Badge: "Developer • by shakib"
+        AnimatedVisibility(
+          visible = showDeveloperRow,
+          enter = fadeIn(tween(180)) + slideInVertically(tween(180)) { it / 2 },
+        ) {
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+            modifier = Modifier.fillMaxWidth(),
+          ) {
+            Surface(
+              shape = RoundedCornerShape(999.dp),
+              color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f),
+              border = BorderStroke(1.dp, primaryBlue.copy(alpha = 0.35f)),
+            ) {
+              Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+              ) {
+                Icon(
+                  imageVector = Icons.Rounded.AutoAwesome,
+                  contentDescription = null,
+                  tint = primaryBlue,
+                  modifier = Modifier.size(13.dp),
+                )
+                Spacer(modifier = Modifier.width(5.dp))
+                Text(
+                  text = stringResource(R.string.credit_by_shakib),
+                  style = MaterialTheme.typography.labelMedium,
+                  color = MaterialTheme.colorScheme.onPrimaryContainer,
+                  modifier = Modifier.testTag("credit_text"),
+                )
+              }
+            }
+
+            Text(
+              text = stringResource(R.string.app_name),
+              style = MaterialTheme.typography.labelSmall,
+              fontWeight = FontWeight.SemiBold,
+              color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+            )
+          }
+        }
+      }
+
+      // 4. Sleek Auto-Dismiss Shimmer Progress Strip along the bottom edge
+      Box(
+        modifier =
+          Modifier
+            .fillMaxWidth()
+            .height(3.dp)
+            .background(MaterialTheme.colorScheme.background),
       ) {
         Box(
           modifier =
             Modifier
-              .size(9.dp)
-              .alpha(pulseAlpha)
-              .clip(CircleShape)
+              .fillMaxWidth(countdownFraction.coerceIn(0f, 1f))
+              .fillMaxHeight()
               .background(
-                if (uiState.isLoggedIn) {
-                  MaterialTheme.colorScheme.tertiary
-                } else {
-                  MaterialTheme.colorScheme.primary
-                },
+                brush =
+                  Brush.horizontalGradient(
+                    colors = listOf(secondaryBlue, primaryBlue),
+                  ),
               ),
-        )
-        Spacer(modifier = Modifier.width(8.dp))
-        Text(
-          text = greetingText,
-          style = MaterialTheme.typography.titleMedium,
-          color = MaterialTheme.colorScheme.onSurface,
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis,
-        )
-      }
-
-      // 2. Logged-in Name OR Mobile Device Name
-      Row(
-        modifier =
-          Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp))
-            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.78f))
-            .border(
-              width = 1.dp,
-              color =
-                if (isShowingAccount) {
-                  MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
-                } else {
-                  MaterialTheme.colorScheme.outline
-                },
-              shape = RoundedCornerShape(10.dp),
-            )
-            .padding(horizontal = 12.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-      ) {
-        Icon(
-          imageVector =
-            if (isShowingAccount) {
-              Icons.Rounded.Person
-            } else {
-              Icons.Rounded.PhoneAndroid
-            },
-          contentDescription =
-            stringResource(
-              if (isShowingAccount) R.string.cd_user_identity else R.string.cd_device_identity,
-            ),
-          tint =
-            if (isShowingAccount) {
-              MaterialTheme.colorScheme.primary
-            } else {
-              MaterialTheme.colorScheme.onSurfaceVariant
-            },
-          modifier = Modifier.size(18.dp),
-        )
-        Spacer(modifier = Modifier.width(8.dp))
-        Text(
-          text = identityLabel,
-          style = MaterialTheme.typography.bodyMedium,
-          fontWeight = FontWeight.SemiBold,
-          color = MaterialTheme.colorScheme.onSurface,
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis,
-          modifier = Modifier.testTag("identity_text"),
-        )
-      }
-
-      // 3. Developer by shakib
-      Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
-        modifier = Modifier.fillMaxWidth(),
-      ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-          Icon(
-            imageVector = Icons.Rounded.AutoAwesome,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.size(14.dp),
-          )
-          Spacer(modifier = Modifier.width(6.dp))
-          Text(
-            text = stringResource(R.string.credit_by_shakib),
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.testTag("credit_text"),
-          )
-        }
-
-        Text(
-          text = stringResource(R.string.app_name),
-          style = MaterialTheme.typography.labelSmall,
-          color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
         )
       }
     }

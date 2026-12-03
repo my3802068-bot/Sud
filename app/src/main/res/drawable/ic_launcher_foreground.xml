@@ -3,6 +3,6 @@
     <item
         android:width="66dp"
         android:height="66dp"
-        android:drawable="@drawable/nusha_lite_icon_fg_1796298952191"
+        android:drawable="@drawable/nusha_fb_black_icon_1796303366811"
         android:gravity="center" />
 </layer-list>

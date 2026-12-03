@@ -29,7 +29,7 @@ class NushaLiteViewModel : ViewModel() {
     }
     welcomeHideJob =
       viewModelScope.launch {
-        delay(1000L)
+        delay(1800L)
         _uiState.update { it.copy(isWelcomeBannerVisible = false) }
       }
   }
