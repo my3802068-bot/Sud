@@ -1,8 +1,13 @@
 package com.example.ui
 
 import android.app.Activity
+import android.content.Intent
+import android.speech.RecognizerIntent
+import android.speech.tts.TextToSpeech
 import android.webkit.WebView
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -41,9 +46,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.ArrowDropDown
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.DeleteSweep
+import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.VerifiedUser
@@ -51,6 +58,8 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -60,6 +69,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import java.util.Locale
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -138,6 +148,7 @@ fun NushaLiteScreen(
         isLoading = uiState.isLoading,
         progress = uiState.progress,
         onGoBack = { webViewRef?.takeIf { it.canGoBack() }?.goBack() },
+        onLoadUrl = { url -> webViewRef?.loadUrl(url) },
         onClearData = {
           val web = webViewRef
           if (web != null) {
@@ -238,10 +249,51 @@ private fun TopControlBar(
   isLoading: Boolean,
   progress: Int,
   onGoBack: () -> Unit,
+  onLoadUrl: (String) -> Unit,
   onClearData: () -> Unit,
   onReload: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
+  val context = LocalContext.current
+  val voicePrompt = stringResource(R.string.voice_prompt_question)
+
+  var textToSpeech by remember { mutableStateOf<TextToSpeech?>(null) }
+  var isTtsInitialized by remember { mutableStateOf(false) }
+
+  DisposableEffect(context) {
+    val tts = TextToSpeech(context) { status ->
+      if (status == TextToSpeech.SUCCESS) {
+        textToSpeech?.language = Locale.ENGLISH
+        isTtsInitialized = true
+      }
+    }
+    textToSpeech = tts
+    onDispose {
+      tts.stop()
+      tts.shutdown()
+    }
+  }
+
+  val speechRecognizerLauncher =
+    rememberLauncherForActivityResult(
+      contract = ActivityResultContracts.StartActivityForResult(),
+    ) { result ->
+      val data = result.data
+      val results = data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+      val spokenText = results?.firstOrNull()?.lowercase() ?: ""
+
+      when {
+        spokenText.contains("clear") || spokenText.contains("data") -> onClearData()
+        spokenText.contains("reload") || spokenText.contains("refresh") -> onReload()
+        spokenText.contains("mbasic") || spokenText.contains("basic") -> onLoadUrl("https://mbasic.facebook.com")
+        spokenText.contains("limited") || spokenText.contains("reg") -> onLoadUrl("https://limited.facebook.com/reg/")
+        spokenText.contains("mfacebook") || spokenText.contains("mobile") -> onLoadUrl("https://m.facebook.com")
+        spokenText.contains("facebook") || spokenText.contains("desktop") || spokenText.contains("web") -> onLoadUrl("https://www.facebook.com")
+      }
+    }
+
+  var menuExpanded by remember { mutableStateOf(false) }
+
   Surface(
     modifier = modifier.fillMaxWidth(),
     color = MaterialTheme.colorScheme.surface,
@@ -294,53 +346,92 @@ private fun TopControlBar(
           modifier = Modifier.weight(1f),
         )
 
-        OutlinedButton(
-          onClick = onClearData,
-          modifier = Modifier.heightIn(min = 48.dp).testTag("clear_data_button"),
-          shape = RoundedCornerShape(12.dp),
-          contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-          border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.55f)),
-          colors =
-            ButtonDefaults.outlinedButtonColors(
-              containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.42f),
-              contentColor = MaterialTheme.colorScheme.onErrorContainer,
-            ),
+        // 1. Voice Button (speaks question first, then listens)
+        IconButton(
+          onClick = {
+            if (isTtsInitialized) {
+              textToSpeech?.speak(voicePrompt, TextToSpeech.QUEUE_FLUSH, null, "voice_prompt_id")
+            }
+            try {
+              val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                putExtra(RecognizerIntent.EXTRA_PROMPT, voicePrompt)
+              }
+              speechRecognizerLauncher.launch(intent)
+            } catch (_: Exception) {
+              // Fallback if no speech recognizer package available
+            }
+          },
+          modifier = Modifier.size(48.dp).testTag("voice_button"),
         ) {
           Icon(
-            imageVector = Icons.Rounded.DeleteSweep,
-            contentDescription = null,
-            modifier = Modifier.size(16.dp),
-          )
-          Spacer(modifier = Modifier.width(5.dp))
-          Text(
-            text = stringResource(R.string.action_clear_data),
-            style = MaterialTheme.typography.labelMedium,
-            maxLines = 1,
+            imageVector = Icons.Rounded.Mic,
+            contentDescription = "Voice command",
+            tint = MaterialTheme.colorScheme.primary,
           )
         }
 
-        Button(
-          onClick = onReload,
-          modifier = Modifier.heightIn(min = 48.dp).testTag("reload_button"),
-          shape = RoundedCornerShape(12.dp),
-          contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-          colors =
-            ButtonDefaults.buttonColors(
-              containerColor = MaterialTheme.colorScheme.secondary,
-              contentColor = MaterialTheme.colorScheme.onSecondary,
-            ),
-        ) {
-          Icon(
-            imageVector = Icons.Rounded.Refresh,
-            contentDescription = null,
-            modifier = Modifier.size(16.dp),
-          )
-          Spacer(modifier = Modifier.width(5.dp))
-          Text(
-            text = stringResource(R.string.action_reload),
-            style = MaterialTheme.typography.labelMedium,
-            maxLines = 1,
-          )
+        // 2. Arrow Dropdown Menu Button (তীর অপশন)
+        Box {
+          IconButton(
+            onClick = { menuExpanded = true },
+            modifier = Modifier.size(48.dp).testTag("menu_dropdown_button"),
+          ) {
+            Icon(
+              imageVector = Icons.Rounded.ArrowDropDown,
+              contentDescription = "Options menu",
+              tint = MaterialTheme.colorScheme.onSurface,
+            )
+          }
+
+          DropdownMenu(
+            expanded = menuExpanded,
+            onDismissRequest = { menuExpanded = false },
+          ) {
+            DropdownMenuItem(
+              text = { Text(stringResource(R.string.menu_full_facebook)) },
+              onClick = {
+                menuExpanded = false
+                onLoadUrl("https://www.facebook.com")
+              }
+            )
+            DropdownMenuItem(
+              text = { Text(stringResource(R.string.menu_mbasic_facebook)) },
+              onClick = {
+                menuExpanded = false
+                onLoadUrl("https://mbasic.facebook.com")
+              }
+            )
+            DropdownMenuItem(
+              text = { Text(stringResource(R.string.menu_limited_facebook)) },
+              onClick = {
+                menuExpanded = false
+                onLoadUrl("https://limited.facebook.com/reg/")
+              }
+            )
+            DropdownMenuItem(
+              text = { Text(stringResource(R.string.menu_mobile_facebook)) },
+              onClick = {
+                menuExpanded = false
+                onLoadUrl("https://m.facebook.com")
+              }
+            )
+            HorizontalDivider()
+            DropdownMenuItem(
+              text = { Text(stringResource(R.string.action_reload)) },
+              onClick = {
+                menuExpanded = false
+                onReload()
+              }
+            )
+            DropdownMenuItem(
+              text = { Text(stringResource(R.string.action_clear_data)) },
+              onClick = {
+                menuExpanded = false
+                onClearData()
+              }
+            )
+          }
         }
       }
 

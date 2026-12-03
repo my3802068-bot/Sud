@@ -25,4 +25,9 @@
     <string name="cd_user_identity">Logged in account</string>
     <string name="cd_device_identity">Device name</string>
     <string name="cd_desktop_mode">Toggle desktop site mode</string>
+    <string name="voice_prompt_question">Apni kon option a jaben?</string>
+    <string name="menu_full_facebook">Full Facebook</string>
+    <string name="menu_mbasic_facebook">mBasic Facebook</string>
+    <string name="menu_limited_facebook">Limited Facebook</string>
+    <string name="menu_mobile_facebook">Mobile Facebook</string>
 </resources>
