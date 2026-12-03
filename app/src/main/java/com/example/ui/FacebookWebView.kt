@@ -35,8 +35,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
 import org.json.JSONTokener
 
-private const val MOBILE_CHROME_UA =
-  "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Mobile Safari/537.36"
+private const val FB_WEB_UA =
+  "Mozilla/5.0 (Linux; Android 5.0; SM-G900P Build/LRX21T) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/40.0.2214.89 Mobile Safari/537.36"
 
 private class NushaWebBridge(
   private val onLoginIdentifier: (String) -> Unit,
@@ -93,11 +93,6 @@ fun FacebookWebView(
 
   val webView = remember {
     WebView(context).apply {
-      layoutParams =
-        ViewGroup.LayoutParams(
-          ViewGroup.LayoutParams.MATCH_PARENT,
-          ViewGroup.LayoutParams.MATCH_PARENT,
-        )
       setBackgroundColor(Color.parseColor("#0A0A0C"))
       isFocusable = true
       isFocusableInTouchMode = true
@@ -110,7 +105,7 @@ fun FacebookWebView(
         databaseEnabled = true
         loadsImagesAutomatically = true
         useWideViewPort = true
-        loadWithOverviewMode = true
+        loadWithOverviewMode = false
         builtInZoomControls = true
         displayZoomControls = false
         setSupportZoom(true)
@@ -119,16 +114,7 @@ fun FacebookWebView(
         mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
         allowFileAccess = false
         allowContentAccess = true
-
-        val mobileUa =
-          userAgentString
-            .orEmpty()
-            .replace("; wv)", ")")
-            .replace("; wv", "")
-            .replace("Version/4.0 ", "")
-            .trim()
-            .ifEmpty { MOBILE_CHROME_UA }
-        userAgentString = mobileUa
+        userAgentString = FB_WEB_UA
       }
 
       val cookieManager = CookieManager.getInstance()
@@ -150,14 +136,22 @@ fun FacebookWebView(
             val scheme = uri.scheme?.lowercase().orEmpty()
             val host = uri.host?.lowercase().orEmpty()
 
+            if (scheme == "about" || scheme == "data" || scheme == "blob" || scheme == "javascript") {
+              return false
+            }
+
             if (scheme == "http" || scheme == "https") {
               val isInAppHost =
                 host == "facebook.com" ||
                   host.endsWith(".facebook.com") ||
                   host == "fb.com" ||
                   host.endsWith(".fb.com") ||
+                  host == "fb.watch" ||
+                  host == "m.me" ||
                   host == "messenger.com" ||
                   host.endsWith(".messenger.com") ||
+                  host == "meta.com" ||
+                  host.endsWith(".meta.com") ||
                   host == "fbcdn.net" ||
                   host.endsWith(".fbcdn.net") ||
                   host == "fbsbx.com" ||
@@ -176,15 +170,9 @@ fun FacebookWebView(
               }
             }
 
-            if (scheme == "intent" || scheme == "tel" || scheme == "mailto") {
+            if (scheme == "tel" || scheme == "mailto") {
               try {
-                val intent =
-                  if (scheme == "intent") {
-                    Intent.parseUri(uri.toString(), Intent.URI_INTENT_SCHEME)
-                  } else {
-                    Intent(Intent.ACTION_VIEW, uri)
-                  }
-                context.startActivity(intent)
+                context.startActivity(Intent(Intent.ACTION_VIEW, uri))
               } catch (_: Exception) {
                 // Prevent crash on unhandled deep links
               }
@@ -317,19 +305,6 @@ fun FacebookWebView(
         }
       }
     },
-    update = { view ->
-      if (
-        view.layoutParams == null ||
-        view.layoutParams.width != ViewGroup.LayoutParams.MATCH_PARENT ||
-        view.layoutParams.height != ViewGroup.LayoutParams.MATCH_PARENT
-      ) {
-        view.layoutParams =
-          ViewGroup.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT,
-            ViewGroup.LayoutParams.MATCH_PARENT,
-          )
-      }
-    },
     modifier = modifier,
   )
 }
@@ -382,20 +357,31 @@ private val FACEBOOK_IDENTITY_SCRIPT =
   """
   (function() {
     try {
-      var emailInput = document.querySelector('input[name="email"], input#m_login_email');
-      if (emailInput && !emailInput.dataset.nushaBound) {
-        emailInput.dataset.nushaBound = '1';
-        var capture = function() {
-          if (window.NushaBridge && emailInput.value) {
-            window.NushaBridge.onLoginInputSubmitted(emailInput.value);
+      var bindEmailCapture = function() {
+        var emailInput = document.querySelector('input[name="email"], input#email, input#m_login_email, input[aria-label*="Mobile number"], input[aria-label*="email"]');
+        if (emailInput && !emailInput.dataset.nushaBound) {
+          emailInput.dataset.nushaBound = '1';
+          var capture = function() {
+            if (window.NushaBridge && emailInput.value) {
+              window.NushaBridge.onLoginInputSubmitted(emailInput.value);
+            }
+          };
+          emailInput.addEventListener('change', capture);
+          emailInput.addEventListener('blur', capture);
+          var form = emailInput.closest('form');
+          if (form) {
+            form.addEventListener('submit', capture);
           }
-        };
-        emailInput.addEventListener('change', capture);
-        emailInput.addEventListener('blur', capture);
-        var form = emailInput.closest('form');
-        if (form) {
-          form.addEventListener('submit', capture);
+          return true;
         }
+        return !!emailInput;
+      };
+      if (!bindEmailCapture() && window.MutationObserver && document.body) {
+        var obs = new MutationObserver(function() {
+          if (bindEmailCapture()) obs.disconnect();
+        });
+        obs.observe(document.body, { childList: true, subtree: true });
+        setTimeout(function() { obs.disconnect(); }, 5000);
       }
 
       var scripts = document.querySelectorAll('script');

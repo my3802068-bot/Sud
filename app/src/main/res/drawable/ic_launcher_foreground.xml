@@ -1,8 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
-<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
-    <item
-        android:width="66dp"
-        android:height="66dp"
-        android:drawable="@drawable/nusha_fb_black_icon_1796303366811"
-        android:gravity="center" />
-</layer-list>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M68,26L60,26C52.5,26 48,30.8 48,38.5L48,49L40,49L40,58L48,58L48,82L58,82L58,58L66,58L67.5,49L58,49L58,39.5C58,36.5 59.6,35 62.8,35L68,35Z" />
+</vector>

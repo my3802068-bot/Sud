@@ -10,10 +10,10 @@
     <string name="action_desktop_off">Desktop OFF</string>
     <string name="status_desktop_on">Desktop mode enabled</string>
     <string name="status_desktop_off">Desktop mode disabled</string>
-    <string name="welcome_morning">Good Morning • Welcome to Nusha lite</string>
-    <string name="welcome_afternoon">Good Afternoon • Welcome to Nusha lite</string>
-    <string name="welcome_evening">Good Evening • Welcome to Nusha lite</string>
-    <string name="welcome_night">Good Night • Welcome to Nusha lite</string>
+    <string name="welcome_morning">Good Morning • Welcome</string>
+    <string name="welcome_afternoon">Good Afternoon • Welcome</string>
+    <string name="welcome_evening">Good Evening • Welcome</string>
+    <string name="welcome_night">Good Night • Welcome</string>
     <string name="welcome_user_back">Welcome back, %1$s</string>
     <string name="identity_logged_in">Account: %1$s</string>
     <string name="identity_device">Device: %1$s</string>

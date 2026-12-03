@@ -15,12 +15,10 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -33,9 +31,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
@@ -74,8 +73,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -134,12 +131,8 @@ fun NushaLiteScreen(
   Scaffold(
     modifier = modifier.fillMaxSize(),
     containerColor = MaterialTheme.colorScheme.background,
-    contentWindowInsets = WindowInsets.safeDrawing,
-  ) { innerPadding ->
-    Column(
-      modifier = Modifier.fillMaxSize().padding(innerPadding),
-    ) {
-      // Top Control Bar with Back, App Title, Clear Data, and Reload
+    contentWindowInsets = WindowInsets.navigationBars,
+    topBar = {
       TopControlBar(
         canGoBack = uiState.canGoBack,
         isLoading = uiState.isLoading,
@@ -158,82 +151,81 @@ fun NushaLiteScreen(
           webViewRef?.reload()
         },
       )
+    },
+  ) { innerPadding ->
+    Box(
+      modifier = Modifier.fillMaxSize().padding(innerPadding),
+    ) {
+      key(webViewKey) {
+        FacebookWebView(
+          modifier = Modifier.fillMaxSize(),
+          onWebViewReady = { web -> webViewRef = web },
+          onPageStarted = viewModel::onPageStarted,
+          onProgressChanged = viewModel::onProgressChanged,
+          onPageFinished = viewModel::onPageFinished,
+          onLoginIdentifierCaptured = viewModel::onLoginIdentifierCaptured,
+          onReceivedError = viewModel::onReceivedError,
+          onRendererCrash = {
+            webViewRef = null
+            webViewKey += 1
+          },
+        )
+      }
 
-      // Main Facebook WebView Container + Floating Stylish Dynamic Bottom Welcome Card
-      Box(
-        modifier = Modifier.weight(1f).fillMaxWidth(),
+      // Offline / Error Fallback Overlay
+      if (uiState.hasError) {
+        ErrorOverlayCard(
+          errorMessage = uiState.errorMessage,
+          onReloadClick = {
+            viewModel.onReloadTriggered(statusReloadingText)
+            webViewRef?.loadUrl(uiState.currentUrl)
+          },
+          modifier = Modifier.align(Alignment.Center).padding(24.dp),
+        )
+      }
+
+      // Transient feedback pill (e.g. Data Cleared / Reloading)
+      AnimatedVisibility(
+        visible = uiState.statusBannerMessage != null && !uiState.isWelcomeBannerVisible,
+        enter = fadeIn(tween(180)) + slideInVertically { it / 2 },
+        exit = fadeOut(tween(180)) + slideOutVertically { it / 2 },
+        modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp),
       ) {
-        key(webViewKey) {
-          FacebookWebView(
-            modifier = Modifier.fillMaxSize(),
-            onWebViewReady = { web -> webViewRef = web },
-            onPageStarted = viewModel::onPageStarted,
-            onProgressChanged = viewModel::onProgressChanged,
-            onPageFinished = viewModel::onPageFinished,
-            onLoginIdentifierCaptured = viewModel::onLoginIdentifierCaptured,
-            onReceivedError = viewModel::onReceivedError,
-            onRendererCrash = {
-              webViewRef = null
-              webViewKey += 1
-            },
+        Surface(
+          color = MaterialTheme.colorScheme.surfaceVariant,
+          shape = RoundedCornerShape(999.dp),
+          border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+          tonalElevation = 6.dp,
+        ) {
+          Text(
+            text = uiState.statusBannerMessage.orEmpty(),
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
           )
         }
+      }
 
-        // Offline / Error Fallback Overlay
-        if (uiState.hasError) {
-          ErrorOverlayCard(
-            errorMessage = uiState.errorMessage,
-            onReloadClick = {
-              viewModel.onReloadTriggered(statusReloadingText)
-              webViewRef?.loadUrl(uiState.currentUrl)
-            },
-            modifier = Modifier.align(Alignment.Center).padding(24.dp),
-          )
-        }
-
-        // Transient feedback pill (e.g. Data Cleared / Reloading)
-        androidx.compose.animation.AnimatedVisibility(
-          visible = uiState.statusBannerMessage != null && !uiState.isWelcomeBannerVisible,
-          enter = fadeIn(tween(180)) + slideInVertically { it / 2 },
-          exit = fadeOut(tween(180)) + slideOutVertically { it / 2 },
-          modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp),
-        ) {
-          Surface(
-            color = MaterialTheme.colorScheme.surfaceVariant,
-            shape = RoundedCornerShape(999.dp),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-            tonalElevation = 6.dp,
-          ) {
-            Text(
-              text = uiState.statusBannerMessage.orEmpty(),
-              style = MaterialTheme.typography.labelMedium,
-              color = MaterialTheme.colorScheme.onSurface,
-              modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-            )
-          }
-        }
-
-        // Stylish Staggered Dynamic Bottom Welcome, Device/Account & Developer Card
-        androidx.compose.animation.AnimatedVisibility(
-          visible = uiState.isWelcomeBannerVisible,
-          enter =
-            slideInVertically(
-              animationSpec =
-                spring(
-                  dampingRatio = 0.78f,
-                  stiffness = Spring.StiffnessMediumLow,
-                ),
-            ) { it } + fadeIn(tween(220)) + scaleIn(initialScale = 0.94f, animationSpec = tween(220)),
-          exit =
-            slideOutVertically(animationSpec = tween(280)) { it } +
-              fadeOut(animationSpec = tween(220)),
-          modifier =
-            Modifier.align(Alignment.BottomCenter)
-              .padding(horizontal = 14.dp, vertical = 14.dp),
-        ) {
-          key(uiState.welcomeSessionTick) {
-            DynamicWelcomeBottomBanner(uiState = uiState)
-          }
+      // Clean, Non-Boxy Staggered Dynamic Bottom Welcome Banner
+      AnimatedVisibility(
+        visible = uiState.isWelcomeBannerVisible,
+        enter =
+          slideInVertically(
+            animationSpec =
+              spring(
+                dampingRatio = 0.8f,
+                stiffness = Spring.StiffnessMediumLow,
+              ),
+          ) { it } + fadeIn(tween(220)),
+        exit =
+          slideOutVertically(animationSpec = tween(260)) { it } +
+            fadeOut(animationSpec = tween(200)),
+        modifier =
+          Modifier.align(Alignment.BottomCenter)
+            .padding(horizontal = 14.dp, vertical = 14.dp),
+      ) {
+        key(uiState.welcomeSessionTick) {
+          DynamicWelcomeBottomBanner(uiState = uiState)
         }
       }
     }
@@ -255,7 +247,7 @@ private fun TopControlBar(
     color = MaterialTheme.colorScheme.surface,
     tonalElevation = 3.dp,
   ) {
-    Column(modifier = Modifier.fillMaxWidth()) {
+    Column(modifier = Modifier.fillMaxWidth().statusBarsPadding()) {
       Row(
         modifier =
           Modifier.fillMaxWidth()
@@ -281,14 +273,13 @@ private fun TopControlBar(
                 .padding(start = 4.dp)
                 .size(34.dp)
                 .clip(RoundedCornerShape(10.dp))
-                .background(MaterialTheme.colorScheme.background)
-                .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(10.dp)),
+                .background(MaterialTheme.colorScheme.background),
             contentAlignment = Alignment.Center,
           ) {
             Text(
               text = "f",
               style = MaterialTheme.typography.titleMedium,
-              fontWeight = FontWeight.ExtraBold,
+              fontWeight = FontWeight.Black,
               color = MaterialTheme.colorScheme.onSurface,
             )
           }
@@ -382,7 +373,7 @@ private fun DynamicWelcomeBottomBanner(
 
   val greetingText = resolveDynamicGreeting(uiState.hourOfDay, uiState.activeIdentityText)
 
-  // Staggered entrance visibility for internal rows + smooth countdown progress bar
+  // Staggered entrance for smooth, clean typography reveal without nested boxes
   var showIdentityRow by remember { mutableStateOf(false) }
   var showDeveloperRow by remember { mutableStateOf(false) }
   var startCountdown by remember { mutableStateOf(false) }
@@ -424,135 +415,82 @@ private fun DynamicWelcomeBottomBanner(
       stringResource(R.string.identity_device, uiState.deviceName)
     }
 
-  Card(
-    modifier = modifier.fillMaxWidth().widthIn(max = 520.dp).testTag("welcome_bottom_banner"),
-    shape = RoundedCornerShape(22.dp),
+  Surface(
+    modifier = modifier.fillMaxWidth().widthIn(max = 480.dp).testTag("welcome_bottom_banner"),
+    shape = RoundedCornerShape(20.dp),
+    color = surfaceColor.copy(alpha = 0.96f),
     border =
       BorderStroke(
-        width = 1.2.dp,
+        width = 1.dp,
         brush =
-          Brush.linearGradient(
+          Brush.horizontalGradient(
             colors =
               listOf(
-                primaryBlue.copy(alpha = 0.75f),
+                primaryBlue.copy(alpha = 0.65f),
                 outlineColor,
                 secondaryBlue.copy(alpha = 0.55f),
               ),
           ),
       ),
-    elevation = CardDefaults.cardElevation(defaultElevation = 14.dp),
-    colors = CardDefaults.cardColors(containerColor = surfaceColor),
+    shadowElevation = 12.dp,
+    tonalElevation = 6.dp,
   ) {
     Column(modifier = Modifier.fillMaxWidth()) {
       Column(
-        modifier =
-          Modifier
-            .fillMaxWidth()
-            .drawBehind {
-              drawRect(color = surfaceColor)
-              drawCircle(
-                brush =
-                  Brush.radialGradient(
-                    colors =
-                      listOf(
-                        secondaryBlue.copy(alpha = 0.24f),
-                        surfaceColor.copy(alpha = 0f),
-                      ),
-                    center = Offset(size.width * 0.14f, size.height * 0.12f),
-                    radius = size.width * 0.78f,
-                  ),
-              )
-              drawCircle(
-                brush =
-                  Brush.radialGradient(
-                    colors =
-                      listOf(
-                        primaryBlue.copy(alpha = 0.12f),
-                        surfaceColor.copy(alpha = 0f),
-                      ),
-                    center = Offset(size.width * 0.9f, size.height * 0.85f),
-                    radius = size.width * 0.5f,
-                  ),
-              )
-            }
-            .padding(horizontal = 16.dp, vertical = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
       ) {
-        // 1. Header Row: Mini Black Facebook Icon + Dynamic Greeting
+        // 1. Dynamic Welcome Greeting Row (no extra inner box)
         Row(
           verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.SpaceBetween,
           modifier = Modifier.fillMaxWidth(),
         ) {
-          Box(
-            modifier =
-              Modifier
-                .size(36.dp)
-                .clip(RoundedCornerShape(11.dp))
-                .background(MaterialTheme.colorScheme.background)
-                .border(1.dp, primaryBlue.copy(alpha = 0.5f), RoundedCornerShape(11.dp)),
-            contentAlignment = Alignment.Center,
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.weight(1f),
           ) {
+            Box(
+              modifier =
+                Modifier
+                  .size(9.dp)
+                  .alpha(pulseAlpha)
+                  .clip(CircleShape)
+                  .background(
+                    if (uiState.isLoggedIn) {
+                      MaterialTheme.colorScheme.tertiary
+                    } else {
+                      primaryBlue
+                    },
+                  ),
+            )
+            Spacer(modifier = Modifier.width(8.dp))
             Text(
-              text = "f",
+              text = greetingText,
               style = MaterialTheme.typography.titleMedium,
-              fontWeight = FontWeight.Black,
+              fontWeight = FontWeight.Bold,
               color = MaterialTheme.colorScheme.onSurface,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
             )
           }
 
           Spacer(modifier = Modifier.width(10.dp))
 
-          Column(modifier = Modifier.weight(1f)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-              Box(
-                modifier =
-                  Modifier
-                    .size(8.dp)
-                    .alpha(pulseAlpha)
-                    .clip(CircleShape)
-                    .background(
-                      if (uiState.isLoggedIn) {
-                        MaterialTheme.colorScheme.tertiary
-                      } else {
-                        primaryBlue
-                      },
-                    ),
-              )
-              Spacer(modifier = Modifier.width(6.dp))
-              Text(
-                text = greetingText,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-              )
-            }
-          }
+          Text(
+            text = stringResource(R.string.app_name),
+            style = MaterialTheme.typography.labelMedium,
+            color = primaryBlue,
+          )
         }
 
-        // 2. Staggered Identity Pill: Logged-in Name OR Mobile Device Name
+        // 2. Clean Borderless Identity Line (Logged-in Account OR Device Name)
         AnimatedVisibility(
           visible = showIdentityRow,
           enter = fadeIn(tween(180)) + slideInVertically(tween(180)) { it / 2 },
         ) {
           Row(
-            modifier =
-              Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(12.dp))
-                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.86f))
-                .border(
-                  width = 1.dp,
-                  color =
-                    if (isShowingAccount) {
-                      primaryBlue.copy(alpha = 0.55f)
-                    } else {
-                      outlineColor
-                    },
-                  shape = RoundedCornerShape(12.dp),
-                )
-                .padding(horizontal = 12.dp, vertical = 9.dp),
+            modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
           ) {
             Icon(
@@ -578,7 +516,7 @@ private fun DynamicWelcomeBottomBanner(
             Text(
               text = identityLabel,
               style = MaterialTheme.typography.bodyMedium,
-              fontWeight = FontWeight.SemiBold,
+              fontWeight = FontWeight.Medium,
               color = MaterialTheme.colorScheme.onSurface,
               maxLines = 1,
               overflow = TextOverflow.Ellipsis,
@@ -587,57 +525,38 @@ private fun DynamicWelcomeBottomBanner(
           }
         }
 
-        // 3. Staggered Developer Badge: "Developer • by shakib"
+        // 3. Clean Borderless Developer Credit Line ("Developer • by shakib")
         AnimatedVisibility(
           visible = showDeveloperRow,
           enter = fadeIn(tween(180)) + slideInVertically(tween(180)) { it / 2 },
         ) {
           Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
             modifier = Modifier.fillMaxWidth(),
           ) {
-            Surface(
-              shape = RoundedCornerShape(999.dp),
-              color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f),
-              border = BorderStroke(1.dp, primaryBlue.copy(alpha = 0.35f)),
-            ) {
-              Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-              ) {
-                Icon(
-                  imageVector = Icons.Rounded.AutoAwesome,
-                  contentDescription = null,
-                  tint = primaryBlue,
-                  modifier = Modifier.size(13.dp),
-                )
-                Spacer(modifier = Modifier.width(5.dp))
-                Text(
-                  text = stringResource(R.string.credit_by_shakib),
-                  style = MaterialTheme.typography.labelMedium,
-                  color = MaterialTheme.colorScheme.onPrimaryContainer,
-                  modifier = Modifier.testTag("credit_text"),
-                )
-              }
-            }
-
+            Icon(
+              imageVector = Icons.Rounded.AutoAwesome,
+              contentDescription = null,
+              tint = primaryBlue,
+              modifier = Modifier.size(15.dp),
+            )
+            Spacer(modifier = Modifier.width(8.dp))
             Text(
-              text = stringResource(R.string.app_name),
-              style = MaterialTheme.typography.labelSmall,
-              fontWeight = FontWeight.SemiBold,
-              color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+              text = stringResource(R.string.credit_by_shakib),
+              style = MaterialTheme.typography.labelMedium,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+              modifier = Modifier.testTag("credit_text"),
             )
           }
         }
       }
 
-      // 4. Sleek Auto-Dismiss Shimmer Progress Strip along the bottom edge
+      // 4. Sleek Auto-Dismiss Progress Line
       Box(
         modifier =
           Modifier
             .fillMaxWidth()
-            .height(3.dp)
+            .height(2.5.dp)
             .background(MaterialTheme.colorScheme.background),
       ) {
         Box(
