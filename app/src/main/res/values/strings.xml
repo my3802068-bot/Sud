@@ -30,4 +30,10 @@
     <string name="menu_mbasic_facebook">mBasic Facebook</string>
     <string name="menu_limited_facebook">Limited Facebook</string>
     <string name="menu_mobile_facebook">Mobile Facebook</string>
+    <string name="cloud_apps_title">Cloud Facebook Apps &amp; Tools</string>
+    <string name="cloud_app_full">Full Facebook (Desktop Web)</string>
+    <string name="cloud_app_mbasic">mBasic Facebook</string>
+    <string name="cloud_app_limited">Limited Facebook Reg</string>
+    <string name="cloud_app_mobile">Mobile Facebook</string>
+    <string name="cloud_app_forget">Password Recovery / Forget</string>
 </resources>

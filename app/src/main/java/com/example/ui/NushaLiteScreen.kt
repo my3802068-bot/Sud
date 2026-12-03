@@ -78,7 +78,16 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import com.google.firebase.Firebase
+import com.google.firebase.ai.ai
+import com.google.firebase.ai.type.ThinkingLevel
+import com.google.firebase.ai.type.generationConfig
+import com.google.firebase.ai.type.thinkingConfig
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -259,6 +268,7 @@ private fun TopControlBar(
 
   var textToSpeech by remember { mutableStateOf<TextToSpeech?>(null) }
   var isTtsInitialized by remember { mutableStateOf(false) }
+  var showCloudAppsDialog by remember { mutableStateOf(false) }
 
   DisposableEffect(context) {
     val tts = TextToSpeech(context) { status ->
@@ -274,25 +284,90 @@ private fun TopControlBar(
     }
   }
 
+  val coroutineScope = rememberCoroutineScope()
+
   val speechRecognizerLauncher =
     rememberLauncherForActivityResult(
       contract = ActivityResultContracts.StartActivityForResult(),
     ) { result ->
       val data = result.data
       val results = data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
-      val spokenText = results?.firstOrNull()?.lowercase() ?: ""
+      val spokenText = results?.firstOrNull() ?: ""
 
-      when {
-        spokenText.contains("clear") || spokenText.contains("data") -> onClearData()
-        spokenText.contains("reload") || spokenText.contains("refresh") -> onReload()
-        spokenText.contains("mbasic") || spokenText.contains("basic") -> onLoadUrl("https://mbasic.facebook.com")
-        spokenText.contains("limited") || spokenText.contains("reg") -> onLoadUrl("https://limited.facebook.com/reg/")
-        spokenText.contains("mfacebook") || spokenText.contains("mobile") -> onLoadUrl("https://m.facebook.com")
-        spokenText.contains("facebook") || spokenText.contains("desktop") || spokenText.contains("web") -> onLoadUrl("https://www.facebook.com")
+      if (spokenText.isNotBlank()) {
+        coroutineScope.launch(Dispatchers.IO) {
+          try {
+            val model = Firebase.ai.generativeModel(
+              modelName = "gemini-3.5-flash-lite",
+              generationConfig = generationConfig {
+                thinkingConfig = thinkingConfig {
+                  thinkingLevel = ThinkingLevel.MINIMAL
+                }
+              }
+            )
+            val prompt = """
+              You are Gemini AI assistant integrated into Nusha lite Facebook web client. The user spoke: "$spokenText".
+              Analyze what the user wants. If they ask a general question, answer it. If they want to perform an action or open a specific Facebook version / page, classify it into an ACTION.
+              Available actions:
+              - NAVIGATE:https://m.facebook.com (Mobile Facebook)
+              - NAVIGATE:https://www.facebook.com (Full Desktop Facebook)
+              - NAVIGATE:https://mbasic.facebook.com (mBasic Facebook)
+              - NAVIGATE:https://limited.facebook.com/reg/ (Limited Facebook Reg)
+              - NAVIGATE:https://m.facebook.com/recover/initiate/ (Forget Password / Recovery page)
+              - NAVIGATE:https://m.facebook.com/login.php (Login page)
+              - CLEAR_DATA (Clear cache & cookies)
+              - RELOAD (Reload page)
+              - CHAT (General conversation or question)
+
+              Format your response strictly as:
+              ACTION: <action>
+              REPLY: <short friendly spoken reply in Bengali or English answering the user or confirming navigation>
+            """.trimIndent()
+
+            val response = model.generateContent(prompt)
+            val text = response.text.orEmpty()
+
+            val actionLine = text.lines().find { it.startsWith("ACTION:") }?.substringAfter("ACTION:")?.trim() ?: "NAVIGATE:https://m.facebook.com"
+            val replyLine = text.lines().find { it.startsWith("REPLY:") }?.substringAfter("REPLY:")?.trim() ?: "Opening Facebook."
+
+            withContext(Dispatchers.Main) {
+              if (isTtsInitialized) {
+                textToSpeech?.speak(replyLine, TextToSpeech.QUEUE_FLUSH, null, null)
+              }
+              when {
+                actionLine.startsWith("NAVIGATE:") -> {
+                  val url = actionLine.substringAfter("NAVIGATE:")
+                  onLoadUrl(url)
+                }
+                actionLine == "CLEAR_DATA" -> onClearData()
+                actionLine == "RELOAD" -> onReload()
+                else -> {
+                  // general chat reply spoken via TTS
+                }
+              }
+            }
+          } catch (e: Exception) {
+            withContext(Dispatchers.Main) {
+              if (isTtsInitialized) {
+                textToSpeech?.speak("Opening Facebook", TextToSpeech.QUEUE_FLUSH, null, null)
+              }
+              onLoadUrl("https://m.facebook.com")
+            }
+          }
+        }
       }
     }
 
   var menuExpanded by remember { mutableStateOf(false) }
+
+  if (showCloudAppsDialog) {
+    CloudAppsDialog(
+      onDismiss = { showCloudAppsDialog = false },
+      onLoadUrl = onLoadUrl,
+      onClearData = onClearData,
+      onReload = onReload,
+    )
+  }
 
   Surface(
     modifier = modifier.fillMaxWidth(),
@@ -389,6 +464,14 @@ private fun TopControlBar(
             onDismissRequest = { menuExpanded = false },
           ) {
             DropdownMenuItem(
+              text = { Text(stringResource(R.string.cloud_apps_title)) },
+              onClick = {
+                menuExpanded = false
+                showCloudAppsDialog = true
+              }
+            )
+            HorizontalDivider()
+            DropdownMenuItem(
               text = { Text(stringResource(R.string.menu_full_facebook)) },
               onClick = {
                 menuExpanded = false
@@ -414,6 +497,13 @@ private fun TopControlBar(
               onClick = {
                 menuExpanded = false
                 onLoadUrl("https://m.facebook.com")
+              }
+            )
+            DropdownMenuItem(
+              text = { Text(stringResource(R.string.cloud_app_forget)) },
+              onClick = {
+                menuExpanded = false
+                onLoadUrl("https://m.facebook.com/recover/initiate/")
               }
             )
             HorizontalDivider()
@@ -446,6 +536,134 @@ private fun TopControlBar(
         HorizontalDivider(
           thickness = 1.dp,
           color = MaterialTheme.colorScheme.outline,
+        )
+      }
+    }
+  }
+}
+
+@Composable
+private fun CloudAppsDialog(
+  onDismiss: () -> Unit,
+  onLoadUrl: (String) -> Unit,
+  onClearData: () -> Unit,
+  onReload: () -> Unit,
+) {
+  androidx.compose.material3.AlertDialog(
+    onDismissRequest = onDismiss,
+    containerColor = MaterialTheme.colorScheme.surface,
+    shape = RoundedCornerShape(24.dp),
+    title = {
+      Row(verticalAlignment = Alignment.CenterVertically) {
+        Icon(
+          imageVector = Icons.Rounded.CloudOff,
+          contentDescription = null,
+          tint = MaterialTheme.colorScheme.primary,
+          modifier = Modifier.size(24.dp)
+        )
+        Spacer(modifier = Modifier.width(10.dp))
+        Text(
+          text = stringResource(R.string.cloud_apps_title),
+          style = MaterialTheme.typography.titleMedium,
+          fontWeight = FontWeight.Bold,
+        )
+      }
+    },
+    text = {
+      Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+      ) {
+        CloudAppItem(
+          title = stringResource(R.string.cloud_app_mobile),
+          url = "https://m.facebook.com",
+          onClick = { onLoadUrl("https://m.facebook.com"); onDismiss() }
+        )
+        CloudAppItem(
+          title = stringResource(R.string.cloud_app_full),
+          url = "https://www.facebook.com",
+          onClick = { onLoadUrl("https://www.facebook.com"); onDismiss() }
+        )
+        CloudAppItem(
+          title = stringResource(R.string.cloud_app_mbasic),
+          url = "https://mbasic.facebook.com",
+          onClick = { onLoadUrl("https://mbasic.facebook.com"); onDismiss() }
+        )
+        CloudAppItem(
+          title = stringResource(R.string.cloud_app_limited),
+          url = "https://limited.facebook.com/reg/",
+          onClick = { onLoadUrl("https://limited.facebook.com/reg/"); onDismiss() }
+        )
+        CloudAppItem(
+          title = stringResource(R.string.cloud_app_forget),
+          url = "https://m.facebook.com/recover/initiate/",
+          onClick = { onLoadUrl("https://m.facebook.com/recover/initiate/"); onDismiss() }
+        )
+        HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+        CloudAppItem(
+          title = stringResource(R.string.action_reload),
+          url = "Refresh app",
+          onClick = { onReload(); onDismiss() }
+        )
+        CloudAppItem(
+          title = stringResource(R.string.action_clear_data),
+          url = "Clear cookies & cache",
+          onClick = { onClearData(); onDismiss() }
+        )
+      }
+    },
+    confirmButton = {
+      Button(
+        onClick = onDismiss,
+        shape = RoundedCornerShape(12.dp),
+      ) {
+        Text("Close")
+      }
+    }
+  )
+}
+
+@Composable
+private fun CloudAppItem(
+  title: String,
+  url: String,
+  onClick: () -> Unit,
+) {
+  Surface(
+    onClick = onClick,
+    shape = RoundedCornerShape(14.dp),
+    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+    modifier = Modifier.fillMaxWidth(),
+  ) {
+    Row(
+      modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      Box(
+        modifier = Modifier
+          .size(32.dp)
+          .clip(CircleShape)
+          .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.15f)),
+        contentAlignment = Alignment.Center
+      ) {
+        Text(
+          text = "☁",
+          style = MaterialTheme.typography.bodyMedium,
+          color = MaterialTheme.colorScheme.primary
+        )
+      }
+      Spacer(modifier = Modifier.width(12.dp))
+      Column(modifier = Modifier.weight(1f)) {
+        Text(
+          text = title,
+          style = MaterialTheme.typography.bodyMedium,
+          fontWeight = FontWeight.SemiBold,
+          color = MaterialTheme.colorScheme.onSurface,
+        )
+        Text(
+          text = url,
+          style = MaterialTheme.typography.labelSmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
       }
     }
