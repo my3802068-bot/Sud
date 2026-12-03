@@ -56,3 +56,14 @@ jobs:
           name: Nusha-lite-debug-apk
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
+
+      - name: Publish APK to GitHub Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          APK_PATH=$(ls app/build/outputs/apk/debug/*.apk | head -n 1)
+          cp "$APK_PATH" Nusha-lite.apk
+          gh release create "v1.0.${{ github.run_number }}" Nusha-lite.apk \
+            --title "Nusha lite v1.0.${{ github.run_number }}" \
+            --notes "Nusha lite APK built from ${{ github.sha }}" \
+            --latest
