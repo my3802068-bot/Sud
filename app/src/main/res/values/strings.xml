@@ -1,0 +1,28 @@
+<resources>
+    <string name="app_name">Nusha lite</string>
+    <string name="credit_by_shakib">Developer • by shakib</string>
+    <string name="action_reload">Reload</string>
+    <string name="action_clear_data">Clear Data</string>
+    <string name="action_go_back">Go back</string>
+    <string name="action_home">Home</string>
+    <string name="action_toggle_panel">Toggle status panel</string>
+    <string name="action_desktop_on">Desktop ON</string>
+    <string name="action_desktop_off">Desktop OFF</string>
+    <string name="status_desktop_on">Desktop mode enabled</string>
+    <string name="status_desktop_off">Desktop mode disabled</string>
+    <string name="welcome_morning">Good Morning • Welcome to Nusha lite</string>
+    <string name="welcome_afternoon">Good Afternoon • Welcome to Nusha lite</string>
+    <string name="welcome_evening">Good Evening • Welcome to Nusha lite</string>
+    <string name="welcome_night">Good Night • Welcome to Nusha lite</string>
+    <string name="welcome_user_back">Welcome back, %1$s</string>
+    <string name="identity_logged_in">Account: %1$s</string>
+    <string name="identity_device">Device: %1$s</string>
+    <string name="status_data_cleared">App cache &amp; login data cleared</string>
+    <string name="status_reloading">Refreshing Facebook…</string>
+    <string name="error_no_connection">Unable to load Facebook</string>
+    <string name="error_check_internet">Check your internet connection and tap Reload to try again.</string>
+    <string name="cd_app_logo">Nusha lite logo</string>
+    <string name="cd_user_identity">Logged in account</string>
+    <string name="cd_device_identity">Device name</string>
+    <string name="cd_desktop_mode">Toggle desktop site mode</string>
+</resources>

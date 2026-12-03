@@ -1,0 +1,8 @@
+{
+  "name": "Nusha lite",
+  "description": "Sleek dark-themed Facebook web client for Nusha lite featuring dynamic welcome greeting, logged-in account or device name display, reload, and clear data controls.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
