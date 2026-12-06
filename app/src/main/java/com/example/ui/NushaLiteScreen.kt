@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.Intent
 import android.speech.RecognizerIntent
 import android.speech.tts.TextToSpeech
+import android.webkit.CookieManager
 import android.webkit.WebView
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -263,110 +264,10 @@ private fun TopControlBar(
   onReload: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
-  val context = LocalContext.current
-  val voicePrompt = stringResource(R.string.voice_prompt_question)
+  var showUidDialog by remember { mutableStateOf(false) }
 
-  var textToSpeech by remember { mutableStateOf<TextToSpeech?>(null) }
-  var isTtsInitialized by remember { mutableStateOf(false) }
-  var showCloudAppsDialog by remember { mutableStateOf(false) }
-
-  DisposableEffect(context) {
-    val tts = TextToSpeech(context) { status ->
-      if (status == TextToSpeech.SUCCESS) {
-        textToSpeech?.language = Locale.ENGLISH
-        isTtsInitialized = true
-      }
-    }
-    textToSpeech = tts
-    onDispose {
-      tts.stop()
-      tts.shutdown()
-    }
-  }
-
-  val coroutineScope = rememberCoroutineScope()
-
-  val speechRecognizerLauncher =
-    rememberLauncherForActivityResult(
-      contract = ActivityResultContracts.StartActivityForResult(),
-    ) { result ->
-      val data = result.data
-      val results = data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
-      val spokenText = results?.firstOrNull() ?: ""
-
-      if (spokenText.isNotBlank()) {
-        coroutineScope.launch(Dispatchers.IO) {
-          try {
-            val model = Firebase.ai.generativeModel(
-              modelName = "gemini-3.5-flash-lite",
-              generationConfig = generationConfig {
-                thinkingConfig = thinkingConfig {
-                  thinkingLevel = ThinkingLevel.MINIMAL
-                }
-              }
-            )
-            val prompt = """
-              You are Gemini AI assistant integrated into Nusha lite Facebook web client. The user spoke: "$spokenText".
-              Analyze what the user wants. If they ask a general question, answer it. If they want to perform an action or open a specific Facebook version / page, classify it into an ACTION.
-              Available actions:
-              - NAVIGATE:https://m.facebook.com (Mobile Facebook)
-              - NAVIGATE:https://www.facebook.com (Full Desktop Facebook)
-              - NAVIGATE:https://mbasic.facebook.com (mBasic Facebook)
-              - NAVIGATE:https://limited.facebook.com/reg/ (Limited Facebook Reg)
-              - NAVIGATE:https://m.facebook.com/recover/initiate/ (Forget Password / Recovery page)
-              - NAVIGATE:https://m.facebook.com/login.php (Login page)
-              - CLEAR_DATA (Clear cache & cookies)
-              - RELOAD (Reload page)
-              - CHAT (General conversation or question)
-
-              Format your response strictly as:
-              ACTION: <action>
-              REPLY: <short friendly spoken reply in Bengali or English answering the user or confirming navigation>
-            """.trimIndent()
-
-            val response = model.generateContent(prompt)
-            val text = response.text.orEmpty()
-
-            val actionLine = text.lines().find { it.startsWith("ACTION:") }?.substringAfter("ACTION:")?.trim() ?: "NAVIGATE:https://m.facebook.com"
-            val replyLine = text.lines().find { it.startsWith("REPLY:") }?.substringAfter("REPLY:")?.trim() ?: "Opening Facebook."
-
-            withContext(Dispatchers.Main) {
-              if (isTtsInitialized) {
-                textToSpeech?.speak(replyLine, TextToSpeech.QUEUE_FLUSH, null, null)
-              }
-              when {
-                actionLine.startsWith("NAVIGATE:") -> {
-                  val url = actionLine.substringAfter("NAVIGATE:")
-                  onLoadUrl(url)
-                }
-                actionLine == "CLEAR_DATA" -> onClearData()
-                actionLine == "RELOAD" -> onReload()
-                else -> {
-                  // general chat reply spoken via TTS
-                }
-              }
-            }
-          } catch (e: Exception) {
-            withContext(Dispatchers.Main) {
-              if (isTtsInitialized) {
-                textToSpeech?.speak("Opening Facebook", TextToSpeech.QUEUE_FLUSH, null, null)
-              }
-              onLoadUrl("https://m.facebook.com")
-            }
-          }
-        }
-      }
-    }
-
-  var menuExpanded by remember { mutableStateOf(false) }
-
-  if (showCloudAppsDialog) {
-    CloudAppsDialog(
-      onDismiss = { showCloudAppsDialog = false },
-      onLoadUrl = onLoadUrl,
-      onClearData = onClearData,
-      onReload = onReload,
-    )
+  if (showUidDialog) {
+    UidCookiesDialog(onDismiss = { showUidDialog = false })
   }
 
   Surface(
@@ -378,34 +279,35 @@ private fun TopControlBar(
       Row(
         modifier =
           Modifier.fillMaxWidth()
-            .padding(horizontal = 10.dp, vertical = 6.dp),
+            .padding(horizontal = 8.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
       ) {
         if (canGoBack) {
           IconButton(
             onClick = onGoBack,
-            modifier = Modifier.size(48.dp).testTag("back_button"),
+            modifier = Modifier.size(38.dp).testTag("back_button"),
           ) {
             Icon(
               imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
               contentDescription = stringResource(R.string.action_go_back),
               tint = MaterialTheme.colorScheme.onSurface,
+              modifier = Modifier.size(20.dp),
             )
           }
         } else {
           Box(
             modifier =
               Modifier
-                .padding(start = 4.dp)
-                .size(34.dp)
-                .clip(RoundedCornerShape(10.dp))
+                .padding(start = 2.dp)
+                .size(30.dp)
+                .clip(RoundedCornerShape(8.dp))
                 .background(MaterialTheme.colorScheme.background),
             contentAlignment = Alignment.Center,
           ) {
             Text(
               text = "f",
-              style = MaterialTheme.typography.titleMedium,
+              style = MaterialTheme.typography.titleSmall,
               fontWeight = FontWeight.Black,
               color = MaterialTheme.colorScheme.onSurface,
             )
@@ -414,132 +316,131 @@ private fun TopControlBar(
 
         Text(
           text = stringResource(R.string.app_name),
-          style = MaterialTheme.typography.titleMedium,
+          style = MaterialTheme.typography.titleSmall,
+          fontWeight = FontWeight.Bold,
           color = MaterialTheme.colorScheme.onSurface,
           maxLines = 1,
           overflow = TextOverflow.Ellipsis,
           modifier = Modifier.weight(1f),
         )
 
-        // 1. Voice Button (speaks question first, then listens)
+        // 1. Compact UID & Cookies Button
         IconButton(
-          onClick = {
-            if (isTtsInitialized) {
-              textToSpeech?.speak(voicePrompt, TextToSpeech.QUEUE_FLUSH, null, "voice_prompt_id")
-            }
-            try {
-              val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                putExtra(RecognizerIntent.EXTRA_PROMPT, voicePrompt)
-              }
-              speechRecognizerLauncher.launch(intent)
-            } catch (_: Exception) {
-              // Fallback if no speech recognizer package available
-            }
-          },
-          modifier = Modifier.size(48.dp).testTag("voice_button"),
+          onClick = { showUidDialog = true },
+          modifier = Modifier.size(36.dp).testTag("uid_button"),
         ) {
           Icon(
-            imageVector = Icons.Rounded.Mic,
-            contentDescription = "Voice command",
-            tint = MaterialTheme.colorScheme.primary,
+            imageVector = Icons.Rounded.VerifiedUser,
+            contentDescription = "UID & Cookies",
+            tint = MaterialTheme.colorScheme.secondary,
+            modifier = Modifier.size(18.dp),
           )
         }
 
-        // 2. Arrow Dropdown Menu Button (তীর অপশন)
-        Box {
-          IconButton(
-            onClick = { menuExpanded = true },
-            modifier = Modifier.size(48.dp).testTag("menu_dropdown_button"),
-          ) {
-            Icon(
-              imageVector = Icons.Rounded.ArrowDropDown,
-              contentDescription = "Options menu",
-              tint = MaterialTheme.colorScheme.onSurface,
-            )
-          }
+        // 2. Compact Reload Button
+        IconButton(
+          onClick = onReload,
+          modifier = Modifier.size(36.dp).testTag("reload_button"),
+        ) {
+          Icon(
+            imageVector = Icons.Rounded.Refresh,
+            contentDescription = "Reload",
+            tint = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.size(18.dp),
+          )
+        }
 
-          DropdownMenu(
-            expanded = menuExpanded,
-            onDismissRequest = { menuExpanded = false },
-          ) {
-            DropdownMenuItem(
-              text = { Text(stringResource(R.string.cloud_apps_title)) },
-              onClick = {
-                menuExpanded = false
-                showCloudAppsDialog = true
-              }
-            )
-            HorizontalDivider()
-            DropdownMenuItem(
-              text = { Text(stringResource(R.string.menu_full_facebook)) },
-              onClick = {
-                menuExpanded = false
-                onLoadUrl("https://www.facebook.com")
-              }
-            )
-            DropdownMenuItem(
-              text = { Text(stringResource(R.string.menu_mbasic_facebook)) },
-              onClick = {
-                menuExpanded = false
-                onLoadUrl("https://mbasic.facebook.com")
-              }
-            )
-            DropdownMenuItem(
-              text = { Text(stringResource(R.string.menu_limited_facebook)) },
-              onClick = {
-                menuExpanded = false
-                onLoadUrl("https://limited.facebook.com/reg/")
-              }
-            )
-            DropdownMenuItem(
-              text = { Text(stringResource(R.string.menu_mobile_facebook)) },
-              onClick = {
-                menuExpanded = false
-                onLoadUrl("https://m.facebook.com")
-              }
-            )
-            DropdownMenuItem(
-              text = { Text(stringResource(R.string.cloud_app_forget)) },
-              onClick = {
-                menuExpanded = false
-                onLoadUrl("https://m.facebook.com/recover/initiate/")
-              }
-            )
-            HorizontalDivider()
-            DropdownMenuItem(
-              text = { Text(stringResource(R.string.action_reload)) },
-              onClick = {
-                menuExpanded = false
-                onReload()
-              }
-            )
-            DropdownMenuItem(
-              text = { Text(stringResource(R.string.action_clear_data)) },
-              onClick = {
-                menuExpanded = false
-                onClearData()
-              }
-            )
-          }
+        // 3. Compact Clear Data Button
+        IconButton(
+          onClick = onClearData,
+          modifier = Modifier.size(36.dp).testTag("clear_data_button"),
+        ) {
+          Icon(
+            imageVector = Icons.Rounded.DeleteSweep,
+            contentDescription = "Clear Data",
+            tint = MaterialTheme.colorScheme.error,
+            modifier = Modifier.size(18.dp),
+          )
         }
       }
 
       if (isLoading) {
         LinearProgressIndicator(
           progress = { (progress / 100f).coerceIn(0.08f, 1f) },
-          modifier = Modifier.fillMaxWidth().height(2.5.dp),
+          modifier = Modifier.fillMaxWidth().height(2.dp),
           color = MaterialTheme.colorScheme.primary,
           trackColor = MaterialTheme.colorScheme.surface,
         )
       } else {
         HorizontalDivider(
-          thickness = 1.dp,
-          color = MaterialTheme.colorScheme.outline,
+          thickness = 0.8.dp,
+          color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f),
         )
       }
     }
   }
+}
+
+@Composable
+private fun UidCookiesDialog(
+  onDismiss: () -> Unit,
+) {
+  val cookieManager = CookieManager.getInstance()
+  val domains = listOf("https://m.facebook.com", "https://www.facebook.com", "https://facebook.com")
+  val cookies = domains.map { cookieManager.getCookie(it) }.filterNot { it.isNullOrBlank() }.joinToString("; ")
+
+  val userIdMatch = Regex("""c_user=([^;]+)""").find(cookies)
+  val uid = userIdMatch?.groupValues?.getOrNull(1)?.trim() ?: "Not Logged In"
+
+  androidx.compose.material3.AlertDialog(
+    onDismissRequest = onDismiss,
+    containerColor = MaterialTheme.colorScheme.surface,
+    shape = RoundedCornerShape(20.dp),
+    title = {
+      Text("Facebook UID & Cookies", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+    },
+    text = {
+      Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+      ) {
+        Text("Logged-In UID:", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+        Surface(
+          color = MaterialTheme.colorScheme.surfaceVariant,
+          shape = RoundedCornerShape(8.dp),
+          modifier = Modifier.fillMaxWidth()
+        ) {
+          Text(
+            text = uid,
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.padding(10.dp)
+          )
+        }
+
+        Text("Active Cookies:", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+        Surface(
+          color = MaterialTheme.colorScheme.surfaceVariant,
+          shape = RoundedCornerShape(8.dp),
+          modifier = Modifier.fillMaxWidth().heightIn(max = 120.dp)
+        ) {
+          Text(
+            text = cookies.ifBlank { "No cookies found yet. Please log in." },
+            style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier.padding(10.dp)
+          )
+        }
+      }
+    },
+    confirmButton = {
+      Button(
+        onClick = onDismiss,
+        shape = RoundedCornerShape(10.dp),
+      ) {
+        Text("Close")
+      }
+    }
+  )
 }
 
 @Composable

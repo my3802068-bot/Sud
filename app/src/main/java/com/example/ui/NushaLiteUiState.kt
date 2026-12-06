@@ -2,7 +2,7 @@ package com.example.ui
 
 import com.example.util.DeviceInfoHelper
 
-const val FACEBOOK_HOME_URL = "https://m.facebook.com/login.php"
+const val FACEBOOK_HOME_URL = "https://m.facebook.com"
 
 data class NushaLiteUiState(
   val isLoading: Boolean = true,
