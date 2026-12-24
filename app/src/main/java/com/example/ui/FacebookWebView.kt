@@ -1,13 +1,16 @@
 package com.example.ui
 
 import android.annotation.SuppressLint
+import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.net.Uri
 import android.net.http.SslError
 import android.os.Build
+import android.util.Log
 import android.view.ViewGroup
+import android.webkit.ConsoleMessage
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
 import android.webkit.RenderProcessGoneDetail
@@ -33,10 +36,45 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.example.R
 import org.json.JSONTokener
 
-private const val FB_WEB_UA =
-  "Mozilla/5.0 (Linux; Android 5.0; SM-G900P Build/LRX21T) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/40.0.2214.89 Mobile Safari/537.36"
+private const val FALLBACK_MOBILE_UA =
+  "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+
+private const val WEBVIEW_PREFS = "nusha_webview_prefs"
+private const val KEY_LAST_UA = "last_ua_signature"
+private const val WEBVIEW_TAG = "FacebookWebView"
+
+/**
+ * Uses the device's actual WebView Chromium version while stripping the embedded WebView marker
+ * ("; wv" and "Version/X.X") so User-Agent matches Sec-CH-UA client-hint headers sent by Chromium.
+ * Validates the final string before returning it so unexpected OEM strings fall back safely.
+ */
+private fun buildChromeCompatibleUserAgent(context: Context): String {
+  return try {
+    val cleaned =
+      WebSettings.getDefaultUserAgent(context)
+        .replace("; wv)", ")")
+        .replace("; wv;", ";")
+        .replace(Regex("""\bVersion/\d+(?:\.\d+)*\s*"""), "")
+        .replace(Regex("""\s{2,}"""), " ")
+        .trim()
+    if (cleaned.contains("Mozilla/5.0") &&
+      cleaned.contains("Android") &&
+      cleaned.contains("Chrome/")
+    ) {
+      cleaned
+    } else {
+      FALLBACK_MOBILE_UA
+    }
+  } catch (_: Exception) {
+    FALLBACK_MOBILE_UA
+  }
+}
 
 private class NushaWebBridge(
   private val onLoginIdentifier: (String) -> Unit,
@@ -67,6 +105,8 @@ fun FacebookWebView(
   onRendererCrash: () -> Unit,
 ) {
   val context = LocalContext.current
+  val lifecycleOwner = LocalLifecycleOwner.current
+  val blankPageMessage = context.getString(R.string.error_blank_page)
   var filePathCallback by remember { mutableStateOf<ValueCallback<Array<Uri>>?>(null) }
 
   val currentOnPageStarted by rememberUpdatedState(onPageStarted)
@@ -91,11 +131,21 @@ fun FacebookWebView(
       }
     }
 
+  val blankRetryState = remember { booleanArrayOf(false) }
+  var pendingBlankCheck by remember { mutableStateOf<Runnable?>(null) }
+
   val webView = remember {
     WebView(context).apply {
+      layoutParams =
+        ViewGroup.LayoutParams(
+          ViewGroup.LayoutParams.MATCH_PARENT,
+          ViewGroup.LayoutParams.MATCH_PARENT,
+        )
       setBackgroundColor(Color.parseColor("#0A0A0C"))
       isFocusable = true
       isFocusableInTouchMode = true
+
+      val resolvedUa = buildChromeCompatibleUserAgent(context)
 
       settings.apply {
         javaScriptEnabled = true
@@ -105,16 +155,25 @@ fun FacebookWebView(
         databaseEnabled = true
         loadsImagesAutomatically = true
         useWideViewPort = true
-        loadWithOverviewMode = false
+        loadWithOverviewMode = true
         builtInZoomControls = true
         displayZoomControls = false
         setSupportZoom(true)
         cacheMode = WebSettings.LOAD_DEFAULT
         mediaPlaybackRequiresUserGesture = false
-        mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+        mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
         allowFileAccess = false
         allowContentAccess = true
-        userAgentString = FB_WEB_UA
+        textZoom = 100
+        userAgentString = resolvedUa
+      }
+
+      // Refresh HTTP cache once (preserving login cookies) whenever the User-Agent changes
+      // so stale cached JS/CSS bundles from an older browser profile don't render a blank page.
+      val prefs = context.getSharedPreferences(WEBVIEW_PREFS, Context.MODE_PRIVATE)
+      if (prefs.getString(KEY_LAST_UA, null) != resolvedUa) {
+        clearCache(true)
+        prefs.edit().putString(KEY_LAST_UA, resolvedUa).apply()
       }
 
       val cookieManager = CookieManager.getInstance()
@@ -141,24 +200,7 @@ fun FacebookWebView(
             }
 
             if (scheme == "http" || scheme == "https") {
-              val isInAppHost =
-                host == "facebook.com" ||
-                  host.endsWith(".facebook.com") ||
-                  host == "fb.com" ||
-                  host.endsWith(".fb.com") ||
-                  host == "fb.watch" ||
-                  host == "m.me" ||
-                  host == "messenger.com" ||
-                  host.endsWith(".messenger.com") ||
-                  host == "meta.com" ||
-                  host.endsWith(".meta.com") ||
-                  host == "fbcdn.net" ||
-                  host.endsWith(".fbcdn.net") ||
-                  host == "fbsbx.com" ||
-                  host.endsWith(".fbsbx.com") ||
-                  host == "accounts.google.com"
-
-              return if (isInAppHost) {
+              return if (isTrustedFacebookHost(host)) {
                 false
               } else {
                 try {
@@ -168,6 +210,27 @@ fun FacebookWebView(
                 }
                 true
               }
+            }
+
+            if (scheme == "intent") {
+              try {
+                val intent = Intent.parseUri(uri.toString(), Intent.URI_INTENT_SCHEME)
+                val fallbackUrl = intent.getStringExtra("browser_fallback_url")
+                if (!fallbackUrl.isNullOrBlank()) {
+                  val fallbackUri = Uri.parse(fallbackUrl)
+                  val fallbackHost = fallbackUri.host?.lowercase().orEmpty()
+                  val fallbackScheme = fallbackUri.scheme?.lowercase().orEmpty()
+                  if ((fallbackScheme == "https" || fallbackScheme == "http") &&
+                    isTrustedFacebookHost(fallbackHost)
+                  ) {
+                    view?.loadUrl(fallbackUrl)
+                    return true
+                  }
+                }
+              } catch (_: Exception) {
+                // Ignore malformed intent URIs
+              }
+              return true
             }
 
             if (scheme == "tel" || scheme == "mailto") {
@@ -184,14 +247,21 @@ fun FacebookWebView(
 
           override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
             super.onPageStarted(view, url, favicon)
+            pendingBlankCheck?.let { view?.removeCallbacks(it) }
+            pendingBlankCheck = null
             currentOnPageStarted(url, view?.canGoBack() ?: false)
           }
 
           override fun onPageFinished(view: WebView?, url: String?) {
             super.onPageFinished(view, url)
             val web = view ?: return
+            if (web.settings.cacheMode == WebSettings.LOAD_NO_CACHE) {
+              web.settings.cacheMode = WebSettings.LOAD_DEFAULT
+            }
             CookieManager.getInstance().flush()
             val hasCookie = hasFacebookSessionCookie()
+
+            web.evaluateJavascript(SAFE_HIDE_UNSUPPORTED_BANNER_SCRIPT, null)
 
             web.evaluateJavascript(FACEBOOK_IDENTITY_SCRIPT) { rawResult ->
               val decodedName = decodeJsString(rawResult)
@@ -202,6 +272,33 @@ fun FacebookWebView(
                 decodedName,
               )
             }
+
+            // Detect genuine blank white pages after SPA hydration has had time to run.
+            pendingBlankCheck?.let { web.removeCallbacks(it) }
+            val checkRunnable = Runnable {
+              val currentUrl = web.url.orEmpty()
+              if (currentUrl.startsWith("http")) {
+                web.evaluateJavascript(BLANK_PAGE_CHECK_SCRIPT) { result ->
+                  val decoded = decodeJsString(result)
+                  if (decoded == "empty") {
+                    if (!blankRetryState[0]) {
+                      blankRetryState[0] = true
+                      Log.w(WEBVIEW_TAG, "Detected blank page for $currentUrl; retrying without cache")
+                      web.settings.cacheMode = WebSettings.LOAD_NO_CACHE
+                      web.clearCache(true)
+                      web.loadUrl(currentUrl)
+                    } else {
+                      blankRetryState[0] = false
+                      currentOnReceivedError(blankPageMessage)
+                    }
+                  } else {
+                    blankRetryState[0] = false
+                  }
+                }
+              }
+            }
+            pendingBlankCheck = checkRunnable
+            web.postDelayed(checkRunnable, 1800L)
           }
 
           override fun onReceivedError(
@@ -211,6 +308,7 @@ fun FacebookWebView(
           ) {
             super.onReceivedError(view, request, error)
             if (request?.isForMainFrame == true) {
+              pendingBlankCheck?.let { view?.removeCallbacks(it) }
               currentOnReceivedError(error?.description?.toString())
             }
           }
@@ -221,8 +319,12 @@ fun FacebookWebView(
             errorResponse: WebResourceResponse?,
           ) {
             super.onReceivedHttpError(view, request, errorResponse)
-            if (request?.isForMainFrame == true && (errorResponse?.statusCode ?: 0) >= 500) {
-              currentOnReceivedError("HTTP ${errorResponse?.statusCode}")
+            val statusCode = errorResponse?.statusCode ?: 0
+            if (request?.isForMainFrame == true &&
+              (statusCode >= 500 || statusCode == 400 || statusCode == 403)
+            ) {
+              pendingBlankCheck?.let { view?.removeCallbacks(it) }
+              currentOnReceivedError("HTTP $statusCode")
             }
           }
 
@@ -254,6 +356,16 @@ fun FacebookWebView(
             currentOnProgressChanged(newProgress)
           }
 
+          override fun onConsoleMessage(consoleMessage: ConsoleMessage?): Boolean {
+            if (consoleMessage != null && consoleMessage.messageLevel() == ConsoleMessage.MessageLevel.ERROR) {
+              Log.d(
+                WEBVIEW_TAG,
+                "JS error: ${consoleMessage.message()} (${consoleMessage.sourceId()}:${consoleMessage.lineNumber()})",
+              )
+            }
+            return super.onConsoleMessage(consoleMessage)
+          }
+
           override fun onShowFileChooser(
             webView: WebView?,
             filePathCallbackParam: ValueCallback<Array<Uri>>?,
@@ -282,11 +394,29 @@ fun FacebookWebView(
     }
   }
 
-  DisposableEffect(webView) {
+  DisposableEffect(webView, lifecycleOwner) {
+    val observer = LifecycleEventObserver { _, event ->
+      when (event) {
+        Lifecycle.Event.ON_RESUME -> {
+          webView.onResume()
+          webView.resumeTimers()
+        }
+        Lifecycle.Event.ON_PAUSE -> {
+          CookieManager.getInstance().flush()
+          webView.onPause()
+        }
+        else -> Unit
+      }
+    }
+    lifecycleOwner.lifecycle.addObserver(observer)
     webView.onResume()
     webView.resumeTimers()
     onWebViewReady(webView)
     onDispose {
+      lifecycleOwner.lifecycle.removeObserver(observer)
+      pendingBlankCheck?.let { webView.removeCallbacks(it) }
+      pendingBlankCheck = null
+      CookieManager.getInstance().flush()
       filePathCallback?.onReceiveValue(null)
       filePathCallback = null
       webView.stopLoading()
@@ -298,6 +428,11 @@ fun FacebookWebView(
   AndroidView(
     factory = {
       webView.apply {
+        layoutParams =
+          ViewGroup.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.MATCH_PARENT,
+          )
         post {
           if (url == null) {
             loadUrl(FACEBOOK_HOME_URL)
@@ -353,6 +488,73 @@ private fun decodeJsString(raw: String?): String? {
   }
 }
 
+private fun isTrustedFacebookHost(host: String): Boolean {
+  return host == "facebook.com" ||
+    host.endsWith(".facebook.com") ||
+    host == "fb.com" ||
+    host.endsWith(".fb.com") ||
+    host == "fb.me" ||
+    host == "fb.watch" ||
+    host == "m.me" ||
+    host == "messenger.com" ||
+    host.endsWith(".messenger.com") ||
+    host == "meta.com" ||
+    host.endsWith(".meta.com") ||
+    host == "fbcdn.net" ||
+    host.endsWith(".fbcdn.net") ||
+    host == "fbsbx.com" ||
+    host.endsWith(".fbsbx.com") ||
+    host == "accountkit.com" ||
+    host.endsWith(".accountkit.com") ||
+    host == "accounts.google.com"
+}
+
+private val BLANK_PAGE_CHECK_SCRIPT =
+  """
+  (function() {
+    try {
+      var b = document.body;
+      if (!b) return 'empty';
+      var txt = (b.innerText || '').trim();
+      var els = b.querySelectorAll('input, form, button, a, img, svg, iframe, video, canvas').length;
+      if (txt.length === 0 && els === 0) return 'empty';
+      return 'ok';
+    } catch (e) {
+      return 'ok';
+    }
+  })();
+  """
+    .trimIndent()
+
+/**
+ * Only hides a small, purely passive "Unsupported browser" banner element.
+ * Checks container IDs, height bounds, interactive descendants, and text length
+ * so Facebook's Bloks/React containers and interactive dialogs stay intact.
+ */
+private val SAFE_HIDE_UNSUPPORTED_BANNER_SCRIPT =
+  """
+  (function() {
+    try {
+      var blockedIds = { root: 1, viewport: 1, objects_container: 1, MChromeHeader: 1 };
+      var nodes = document.querySelectorAll('div, section, aside, header');
+      for (var i = 0; i < nodes.length; i++) {
+        var el = nodes[i];
+        if (el.id && blockedIds[el.id]) continue;
+        if (el.querySelector('input, form, textarea, select, button, a, [role="button"]')) continue;
+        var rect = el.getBoundingClientRect();
+        if (rect.height <= 0 || rect.height >= 260) continue;
+        var text = (el.innerText || '').trim();
+        if (text.length > 0 && text.length < 220 &&
+            (text.indexOf('Unsupported browser') !== -1 ||
+             text.indexOf("browser that isn't supported by Facebook") !== -1)) {
+          el.style.display = 'none';
+        }
+      }
+    } catch (e) {}
+  })();
+  """
+    .trimIndent()
+
 private val FACEBOOK_IDENTITY_SCRIPT =
   """
   (function() {
@@ -362,9 +564,11 @@ private val FACEBOOK_IDENTITY_SCRIPT =
         if (emailInput && !emailInput.dataset.nushaBound) {
           emailInput.dataset.nushaBound = '1';
           var capture = function() {
-            if (window.NushaBridge && emailInput.value) {
-              window.NushaBridge.onLoginInputSubmitted(emailInput.value);
-            }
+            try {
+              if (window.NushaBridge && emailInput.value) {
+                window.NushaBridge.onLoginInputSubmitted(emailInput.value);
+              }
+            } catch (e) {}
           };
           emailInput.addEventListener('change', capture);
           emailInput.addEventListener('blur', capture);

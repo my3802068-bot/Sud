@@ -36,4 +36,8 @@
     <string name="cloud_app_limited">Limited Facebook Reg</string>
     <string name="cloud_app_mobile">Mobile Facebook</string>
     <string name="cloud_app_forget">Password Recovery / Forget</string>
+    <string name="error_blank_page">Facebook page loaded blank. Clear cache or switch version to fix.</string>
+    <string name="action_clear_retry">Clear Data &amp; Retry</string>
+    <string name="action_try_mbasic">Try mbasic</string>
+    <string name="action_try_mobile">Try m.facebook</string>
 </resources>

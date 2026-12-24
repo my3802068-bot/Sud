@@ -193,13 +193,28 @@ fun NushaLiteScreen(
         )
       }
 
-      // Offline / Error Fallback Overlay
+      // Offline / Error / Blank-Page Recovery Overlay
       if (uiState.hasError) {
         ErrorOverlayCard(
           errorMessage = uiState.errorMessage,
           onReloadClick = {
             viewModel.onReloadTriggered(statusReloadingText)
             webViewRef?.loadUrl(uiState.currentUrl)
+          },
+          onClearDataAndRetry = {
+            val web = webViewRef
+            if (web != null) {
+              clearAllFacebookWebData(web) {
+                viewModel.onDataCleared(statusClearedText)
+              }
+            } else {
+              viewModel.onDataCleared(statusClearedText)
+              webViewKey += 1
+            }
+          },
+          onLoadUrl = { url ->
+            viewModel.onReloadTriggered(statusReloadingText)
+            webViewRef?.loadUrl(url)
           },
           modifier = Modifier.align(Alignment.Center).padding(24.dp),
         )
@@ -385,6 +400,10 @@ private fun TopControlBar(
 private fun UidCookiesDialog(
   onDismiss: () -> Unit,
 ) {
+  val context = LocalContext.current
+  val clipboardManager = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+  var copyMessage by remember { mutableStateOf<String?>(null) }
+
   val cookieManager = CookieManager.getInstance()
   val domains = listOf("https://m.facebook.com", "https://www.facebook.com", "https://facebook.com")
   val cookies = domains.map { cookieManager.getCookie(it) }.filterNot { it.isNullOrBlank() }.joinToString("; ")
@@ -404,7 +423,24 @@ private fun UidCookiesDialog(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(10.dp)
       ) {
-        Text("Logged-In UID:", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically
+        ) {
+          Text("Logged-In UID:", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+          OutlinedButton(
+            onClick = {
+              clipboardManager.setPrimaryClip(android.content.ClipData.newPlainText("Facebook UID", uid))
+              copyMessage = "UID Copied to Clipboard!"
+            },
+            shape = RoundedCornerShape(8.dp),
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+            modifier = Modifier.height(32.dp)
+          ) {
+            Text("Copy UID", style = MaterialTheme.typography.labelSmall)
+          }
+        }
         Surface(
           color = MaterialTheme.colorScheme.surfaceVariant,
           shape = RoundedCornerShape(8.dp),
@@ -418,7 +454,24 @@ private fun UidCookiesDialog(
           )
         }
 
-        Text("Active Cookies:", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically
+        ) {
+          Text("Active Cookies:", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+          OutlinedButton(
+            onClick = {
+              clipboardManager.setPrimaryClip(android.content.ClipData.newPlainText("Facebook Cookies", cookies))
+              copyMessage = "Cookies Copied to Clipboard!"
+            },
+            shape = RoundedCornerShape(8.dp),
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+            modifier = Modifier.height(32.dp)
+          ) {
+            Text("Copy Cookies", style = MaterialTheme.typography.labelSmall)
+          }
+        }
         Surface(
           color = MaterialTheme.colorScheme.surfaceVariant,
           shape = RoundedCornerShape(8.dp),
@@ -428,6 +481,16 @@ private fun UidCookiesDialog(
             text = cookies.ifBlank { "No cookies found yet. Please log in." },
             style = MaterialTheme.typography.bodySmall,
             modifier = Modifier.padding(10.dp)
+          )
+        }
+
+        if (copyMessage != null) {
+          Text(
+            text = copyMessage!!,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.tertiary,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.align(Alignment.CenterHorizontally)
           )
         }
       }
@@ -790,6 +853,8 @@ private fun DynamicWelcomeBottomBanner(
 private fun ErrorOverlayCard(
   errorMessage: String?,
   onReloadClick: () -> Unit,
+  onClearDataAndRetry: () -> Unit,
+  onLoadUrl: (String) -> Unit,
   modifier: Modifier = Modifier,
 ) {
   Card(
@@ -822,7 +887,7 @@ private fun ErrorOverlayCard(
       Spacer(modifier = Modifier.height(4.dp))
       Button(
         onClick = onReloadClick,
-        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("error_reload_button"),
         shape = RoundedCornerShape(12.dp),
       ) {
         Icon(
@@ -832,6 +897,48 @@ private fun ErrorOverlayCard(
         )
         Spacer(modifier = Modifier.width(8.dp))
         Text(text = stringResource(R.string.action_reload))
+      }
+      OutlinedButton(
+        onClick = onClearDataAndRetry,
+        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("error_clear_retry_button"),
+        shape = RoundedCornerShape(12.dp),
+      ) {
+        Icon(
+          imageVector = Icons.Rounded.DeleteSweep,
+          contentDescription = null,
+          modifier = Modifier.size(18.dp),
+        )
+        Spacer(modifier = Modifier.width(8.dp))
+        Text(text = stringResource(R.string.action_clear_retry))
+      }
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        OutlinedButton(
+          onClick = { onLoadUrl("https://mbasic.facebook.com/") },
+          modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("error_try_mbasic_button"),
+          shape = RoundedCornerShape(12.dp),
+          contentPadding = PaddingValues(horizontal = 8.dp),
+        ) {
+          Text(
+            text = stringResource(R.string.action_try_mbasic),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+          )
+        }
+        OutlinedButton(
+          onClick = { onLoadUrl("https://m.facebook.com/") },
+          modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("error_try_mobile_button"),
+          shape = RoundedCornerShape(12.dp),
+          contentPadding = PaddingValues(horizontal = 8.dp),
+        ) {
+          Text(
+            text = stringResource(R.string.action_try_mobile),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+          )
+        }
       }
     }
   }
